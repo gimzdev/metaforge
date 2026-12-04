@@ -3,7 +3,7 @@ import { CheckCircle2, CircleAlert, CircleDashed } from '@/components/icons';
 import type { ReactNode } from 'react';
 import { PageHeader, Panel } from '@/components/ui';
 import { RefreshButton } from '@/components/ui-client';
-import { configuredSetNumber, getSetInfo } from '@/config/game';
+import { configuredSetNumber, getSetInfo, setTitle } from '@/config/game';
 import { env } from '@/lib/env';
 import { platformLabel } from '@/lib/riot/regions';
 import { getStatus } from '@/lib/status';
@@ -30,6 +30,15 @@ function Row({ tone, label, value, hint }: { tone: Tone; label: string; value: R
   );
 }
 
+/** Where the game data in use came from (lib/static/load.ts). */
+const GAME_DATA_SOURCE: Record<string, string> = {
+  cdragon: 'CommunityDragon',
+  cache: 'Cached copy',
+  file: 'Local file',
+  ddragon: 'Riot’s Data Dragon',
+  roster: 'Riot’s reveal',
+};
+
 export default async function StatusPage() {
   const s = await getStatus(true);
   const info = getSetInfo(configuredSetNumber());
@@ -37,7 +46,7 @@ export default async function StatusPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Data status" description={`What MetaForge has collected for Set ${info.number}: ${info.name}, and whether collection is healthy.`}>
+      <PageHeader title="Data status" description={`What MetaForge has collected for ${setTitle(info)}, and whether collection is healthy.`}>
         <RefreshButton />
       </PageHeader>
 
@@ -85,13 +94,17 @@ export default async function StatusPage() {
           <Row
             tone={s.staticData.error ? 'warn' : s.staticData.source ? 'ok' : 'off'}
             label="Game data"
-            value={s.staticData.source === 'cdragon' ? 'CommunityDragon' : s.staticData.source === 'cache' ? 'Cached copy' : s.staticData.source === 'file' ? 'Local file' : 'Not loaded'}
+            value={GAME_DATA_SOURCE[s.staticData.source ?? ''] ?? 'Not loaded'}
             hint={
               s.staticData.error
                 ? `Last refresh failed: ${s.staticData.error}`
-                : s.staticData.loadedAt
-                  ? `Loaded ${fmt.ago(s.staticData.loadedAt)}; refreshed every 6 hours.`
-                  : undefined
+                : s.staticData.source === 'roster'
+                  ? 'Riot’s Data Dragon does not have this set yet: names, costs, traits and breakpoints are from Riot’s reveal, champion pictures are League’s. Asked again every half hour.'
+                  : s.staticData.source === 'ddragon'
+                    ? 'Names, costs, pictures and augment texts from Riot’s Data Dragon; traits and breakpoints from Riot’s reveal. Refreshed every 6 hours.'
+                    : s.staticData.loadedAt
+                      ? `Loaded ${fmt.ago(s.staticData.loadedAt)}; refreshed every 6 hours.`
+                      : undefined
             }
           />
         </Panel>

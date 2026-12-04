@@ -99,6 +99,11 @@ export default async function TraitPage({ params, searchParams }: { params: Para
               );
             })}
           </ul>
+          {trait.desc.length === 0 && trait.effects.every((e) => e.desc.length === 0) && (
+            <p className="border-t hairline px-4 py-3 text-xs leading-relaxed text-fog sm:px-5">
+              Riot’s data files for this set do not say what each breakpoint grants.
+            </p>
+          )}
         </Panel>
 
         <Panel title="Champions" bodyClassName="p-4 sm:p-5 grid grid-cols-2 gap-2 sm:grid-cols-3">

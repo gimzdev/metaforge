@@ -101,6 +101,14 @@ export const env = {
   get staticDataFile() {
     return str('STATIC_DATA_FILE');
   },
+  /** Riot's Data Dragon: the catalog of a set CommunityDragon's file does not have (lib/static/ddragon.ts). */
+  get ddragonUrl() {
+    return (str('DDRAGON_URL') || 'https://ddragon.leagueoflegends.com').replace(/\/+$/, '');
+  },
+  /** A local JSON file holding Data Dragon's four TFT files by name, instead of the network (tests). */
+  get ddragonFile() {
+    return str('DDRAGON_FILE');
+  },
   get maxBoards() {
     return int('MAX_BOARDS', 250_000, 1_000, 2_000_000);
   },

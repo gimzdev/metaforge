@@ -31,6 +31,9 @@ export interface StatusPayload {
 }
 
 async function readStatus(): Promise<StatusPayload> {
+  // A real game data load attempt first. It also tells a new server which set is shown: read before it, the set would
+  // be the pinned one, and every page's header would count the games of the set before.
+  await tryGetStaticData();
   const setNumber = configuredSetNumber();
   const store = getStore();
   let stats = { matches: 0, boards: 0, lastMatchAt: null as number | null };
@@ -43,7 +46,7 @@ async function readStatus(): Promise<StatusPayload> {
     console.error('[metaforge] status: reading the store failed:', error);
     storeError = true;
   }
-  const [report] = await Promise.all([lastIngestReport(), tryGetStaticData()]); // a real game data load attempt first
+  const report = await lastIngestReport();
   const scheduler = schedulerInfo();
   const s = staticDataStatus();
   return {

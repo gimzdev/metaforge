@@ -8,7 +8,7 @@ import { ChampionIcon, ItemIcon } from '@/components/game/entities';
 import { AvgPlace, CompLine, CompLineHeader, Delta, EntityCell, PlacementBars, type EntityKind } from '@/components/stats/bits';
 import { gamesColumn, rowHref, rowName, ScopeBar, statColumns, StatsTable, type Column } from '@/components/stats/table';
 import { Chip, Segmented, Select } from '@/components/ui';
-import { costColor, currentIndex, type StaticIndex } from '@/lib/static';
+import { costColor, costsOf, currentIndex, type StaticIndex } from '@/lib/static';
 import type { ItemCategory, TraitLite } from '@/lib/static/types';
 import { normalizePlatform } from '@/lib/riot/regions';
 import { cleanKey, decodeFilters, encodeFilters, EXPLORER_TABS, filterKey, filterSignature, type ExplorerTab } from '@/lib/stats/filters';
@@ -404,7 +404,7 @@ export function ExplorerApp({ initial, initialFilters, initialTab, initialHeld =
       unitSource.filter((r) => {
         const c = index.champion(r.id);
         if (!c || r.n < minN) return false;
-        if (costs.length && !costs.includes(Math.min(c.cost, 6))) return false;
+        if (costs.length && !costs.includes(c.cost)) return false;
         return !needle || c.name.toLowerCase().includes(needle);
       }),
     [unitSource, index, minN, costs, needle],
@@ -812,7 +812,7 @@ export function ExplorerApp({ initial, initialFilters, initialTab, initialHeld =
       )}
       {tab === 'units' && (
         <div className="flex flex-wrap gap-1.5">
-          {[1, 2, 3, 4, 5].map((c) => (
+          {costsOf(index.data).map((c) => (
             <Chip
               key={c}
               active={costs.includes(c)}
@@ -840,7 +840,8 @@ export function ExplorerApp({ initial, initialFilters, initialTab, initialHeld =
         />
       )}
       {tab === 'items' && <ChipRow all="All items" options={ITEM_GROUPS} value={itemGroup} onChange={setItemGroup} />}
-      {tab === 'traits' && <ChipRow all="All traits" options={TRAIT_KINDS} value={traitKind} onChange={setTraitKind} />}
+      {/* Only the kinds this set's traits have: a set whose origins are not known yet has no Origins and Classes to pick. */}
+      {tab === 'traits' && <ChipRow all="All traits" options={TRAIT_KINDS.filter((k) => index.data.traits.some((t) => t.kind === k.id))} value={traitKind} onChange={setTraitKind} />}
 
       {/* The rows fade with the summary: a row clicked far down the table changes the filters out of sight. */}
       <div className={cn('transition-opacity', outdated && 'opacity-70')} aria-busy={query.fetching || undefined}>
