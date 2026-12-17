@@ -1,23 +1,28 @@
-import { configuredSetNumber, getSetInfo, RANKED_QUEUE } from '@/config/game';
+import { getSetInfo, liveSetNumber, pinnedSetNumber, RANKED_QUEUE } from '@/config/game';
 import { singleton } from '@/lib/cache';
 import { env } from '@/lib/env';
 import { fetchAccountByPuuid, getDivisionPage, getLadder, getMatch, getMatchIds, riotHeadroom, RiotError } from '@/lib/riot/api';
 import type { LadderTier, LeagueItemDto, MatchDto } from '@/lib/riot/api';
 import { getPlatform, parseRegionList, platformFromMatchId } from '@/lib/riot/regions';
+import { rankLabel } from '@/lib/rank';
+import { ensurePatchState, syncPatchState } from '@/lib/patches';
 import { refreshStoredBoards } from '@/lib/stats/dataset';
 import { getStore, type BoardRecord, type MatchRecord, type PlayerRecord } from '@/lib/store';
 import { sleep } from '@/lib/utils';
 
 export const queueOf = (match: MatchDto) => Number(match.info.queue_id ?? match.info.queueId ?? 0);
 
-/** Boards are kept for ranked games of the tracked set only. */
+/**
+ * Boards are kept for ranked games from the tracked set on (`setNumber` is the pinned set, see pinnedSetNumber): when
+ * Riot moves ranked play to the next set, its games are stored from the first one, and the site follows them.
+ */
 export function matchToRecords(match: MatchDto, setNumber: number) {
   const info = match.info;
   const platform = platformFromMatchId(match.metadata.match_id);
   const queueId = queueOf(match);
   const participants = Array.isArray(info.participants) ? info.participants : [];
   const standard = !info.tft_game_type || info.tft_game_type === 'standard';
-  const eligible = info.tft_set_number === setNumber && queueId === RANKED_QUEUE && standard && participants.length >= 8;
+  const eligible = Number(info.tft_set_number) >= setNumber && queueId === RANKED_QUEUE && standard && participants.length >= 8;
 
   const record: MatchRecord = {
     matchId: match.metadata.match_id,
@@ -112,20 +117,65 @@ export async function mapLimit<T>(items: T[], limit: number, fn: (item: T) => Pr
 }
 
 const APEX_TIERS: LadderTier[] = ['challenger', 'grandmaster', 'master'];
-type LadderEntry = LeagueItemDto & { tier: string };
+/** The ranked divisions below Master, best first. */
+const DIVISIONS: Array<[string, string]> = ['DIAMOND', 'EMERALD', 'PLATINUM', 'GOLD', 'SILVER', 'BRONZE', 'IRON'].flatMap((t) =>
+  ['I', 'II', 'III', 'IV'].map((d) => [t, d] as [string, string]),
+);
+type LadderEntry = LeagueItemDto & { tier: string; division?: string };
+/** How a region's report says that its players were not all Master and above (the start of a set). */
+export const BELOW_MASTER = 'Master and above are not filled yet';
 
 async function ladderEntries(platform: string, tier: LadderTier, deadline: number): Promise<LadderEntry[]> {
   const list = await getLadder(platform, tier, { deadline });
   return (list.entries ?? []).filter((e) => typeof e.puuid === 'string' && e.puuid).map((e) => ({ ...e, tier: list.tier || tier.toUpperCase() }));
 }
 
-async function ladderFor(platform: string, needed: number, deadline: number) {
+/** The players of one division (its first page, about 200), best first. */
+async function divisionEntries(platform: string, tier: string, division: string, deadline: number): Promise<LadderEntry[]> {
+  const rows = await getDivisionPage(platform, tier, division, 1, { deadline });
+  return rows
+    .filter((r) => typeof r.puuid === 'string' && r.puuid)
+    .map((r) => ({
+      puuid: r.puuid as string,
+      leaguePoints: Number(r.leaguePoints) || 0,
+      wins: Number(r.wins) || 0,
+      losses: Number(r.losses) || 0,
+      hotStreak: Boolean(r.hotStreak),
+      tier: (r.tier || tier).toUpperCase(),
+      division: r.rank || division,
+    }))
+    .sort((a, b) => b.leaguePoints - a.leaguePoints);
+}
+
+/**
+ * The players whose games a region's run reads: Master and above, best first. A new set resets the ranked ladder, and
+ * those tiers then stay empty for days while everyone, the best players included, climbs from the bottom again. While
+ * they hold fewer players than a run reads, the list is filled from the highest divisions that have any, so a set's
+ * games are collected from its first day. `from` is the division the fill started at (null when it was not needed).
+ */
+async function ladderFor(platform: string, needed: number, deadline: number): Promise<{ entries: LadderEntry[]; from: string | null }> {
+  const enough = Math.max(needed * 3, 60);
   const out: LadderEntry[] = [];
   for (const tier of APEX_TIERS) {
     out.push(...(await ladderEntries(platform, tier, deadline)).sort((a, b) => b.leaguePoints - a.leaguePoints));
-    if (out.length >= Math.max(needed * 3, 60)) break;
+    if (out.length >= enough) break;
   }
-  return out;
+  if (out.length >= needed) return { entries: out, from: null };
+  let from: string | null = null;
+  for (const [tier, division] of DIVISIONS) {
+    if (out.length >= enough || Date.now() > deadline) break;
+    let found: LadderEntry[];
+    try {
+      found = await divisionEntries(platform, tier, division, deadline);
+    } catch (error) {
+      // What Master and above gave is still worth a run.
+      if (fatal(error) || !out.length) throw error;
+      break;
+    }
+    if (found.length && !from) from = rankLabel(tier, division);
+    out.push(...found);
+  }
+  return { entries: out, from };
 }
 
 async function ingestRegion(platform: string, setNumber: number, since: number, deadline: number, log: (m: string) => void): Promise<RegionReport> {
@@ -133,10 +183,12 @@ async function ingestRegion(platform: string, setNumber: number, since: number, 
   const players = env.ingestPlayersPerRegion;
   const report: RegionReport = { platform, players: 0, candidates: 0, fetched: 0, stored: 0, skipped: 0, errors: 0 };
 
-  const ladder = await ladderFor(platform, players, deadline);
+  const { entries: ladder, from } = await ladderFor(platform, players, deadline);
   if (!ladder.length) return { ...report, note: 'No ranked ladder yet' };
+  // Said on the status page: early in a set the games are not Master and above yet.
+  if (from) report.note = `${BELOW_MASTER}: players from ${from} down`;
   await store.upsertPlayers(ladder.map((e) => ({ puuid: e.puuid, platform, tier: e.tier, lp: e.leaguePoints })));
-  await store.recordLp(ladder.map((e) => ({ puuid: e.puuid, platform, tier: e.tier, division: 'I', lp: e.leaguePoints })), false).catch(() => undefined);
+  await store.recordLp(ladder.map((e) => ({ puuid: e.puuid, platform, tier: e.tier, division: e.division ?? 'I', lp: e.leaguePoints })), false).catch(() => undefined);
 
   // Rotate through the ladder across runs so the sample is not only the top 10.
   const cursorKey = `ingest_cursor_${platform}`;
@@ -178,10 +230,6 @@ async function ingestRegion(platform: string, setNumber: number, since: number, 
   log(`${platform}: ${report.stored} ranked matches stored, ${report.skipped} skipped, ${report.errors} errors`);
   return report;
 }
-
-const DIVISIONS: Array<[string, string]> = ['DIAMOND', 'EMERALD', 'PLATINUM', 'GOLD', 'SILVER', 'BRONZE', 'IRON'].flatMap((t) =>
-  ['I', 'II', 'III', 'IV'].map((d) => [t, d] as [string, string]),
-);
 
 /** Background crawling only runs while this share of a host's rate limit is free; the rest is for visitors. */
 const CRAWL_HEADROOM = 0.5;
@@ -309,7 +357,13 @@ async function crawlPlayers(regions: string[], deadline: number, log: (m: string
 
 export async function runIngest(options: { regions?: string[]; log?: (message: string) => void } = {}): Promise<IngestReport> {
   const log = options.log ?? ((m: string) => console.log(`[metaforge] ${m}`));
-  const setNumber = configuredSetNumber();
+  // The set ranked games are on (the report and the log name it). What is asked of Riot and what is kept goes by the
+  // pinned set (`tracked`), the oldest one the site follows: the next set's games are stored from its first one, and
+  // nothing is removed because a new set began. A new server learns the live set first: without it the report and the
+  // log of its first run named the pinned set ("collecting Set 18" on December 4, while it stored Set 19's games).
+  await ensurePatchState();
+  const setNumber = liveSetNumber();
+  const tracked = pinnedSetNumber();
   const store = getStore();
   const startedAt = Date.now();
   const base: IngestReport = { ok: false, startedAt, finishedAt: startedAt, setNumber, store: store.describe(), regions: [] };
@@ -326,14 +380,14 @@ export async function runIngest(options: { regions?: string[]; log?: (message: s
     if (!lease) return { ...base, error: BUSY };
     await store.ensureNameSearch?.().catch((error) => log(`name search index: ${error instanceof Error ? error.message : error}`));
     const regions = options.regions?.length ? options.regions : parseRegionList(env.ingestRegions);
-    const setStart = Date.parse(`${getSetInfo(setNumber).start}T00:00:00Z`);
+    const setStart = Date.parse(`${getSetInfo(tracked).start}T00:00:00Z`);
     const since = Math.max(Number.isFinite(setStart) ? setStart : 0, Date.now() - 21 * 86_400_000);
     const fullDeadline = startedAt + env.ingestBudgetSeconds * 1000;
     // Match collection gets at most (100 - CRAWL_SHARE)% of the budget; the player directory crawl has the rest.
     const deadline = startedAt + env.ingestBudgetSeconds * 10 * (100 - env.crawlShare);
     log(`collecting Set ${setNumber} ranked matches from ${regions.join(', ')} into ${store.describe()}`);
 
-    const results = await Promise.allSettled(regions.map((r) => ingestRegion(r, setNumber, since, deadline, log)));
+    const results = await Promise.allSettled(regions.map((r) => ingestRegion(r, tracked, since, deadline, log)));
     const keyError = results.find((r): r is PromiseRejectedResult => r.status === 'rejected' && fatal(r.reason));
     const report: IngestReport = {
       ...base,
@@ -356,11 +410,13 @@ export async function runIngest(options: { regions?: string[]; log?: (message: s
       });
       if (pruned) log(`removed ${pruned} matches older than ${env.retainDays} days`);
     }
-    // LP curves cover the current set.
-    await store.pruneLp(Date.parse(`${getSetInfo(setNumber).start}T00:00:00Z`) || 0).catch(() => 0);
+    // LP curves cover the current set (the pinned one: a set the site moved to by itself removes nothing).
+    await store.pruneLp(Date.parse(`${getSetInfo(tracked).start}T00:00:00Z`) || 0).catch(() => 0);
     // Player totals and set lists nobody has looked at for a month.
     for (const prefix of ['pt:', 'pl:']) await store.pruneKv(prefix, Date.now() - 30 * 86_400_000).catch(() => 0);
     if (pruned || report.regions.some((r) => r.stored > 0)) {
+      // First which patch and set the stored games are on (a new game version is a new patch), then the boards cut by it.
+      await syncPatchState().catch((error) => log(`reading the game versions failed: ${error instanceof Error ? error.message : error}`));
       await refreshStoredBoards().catch((error) => log(`updating the board snapshot failed: ${error instanceof Error ? error.message : error}`));
     }
     if (!keyError) {

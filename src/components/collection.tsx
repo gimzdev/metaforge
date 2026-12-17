@@ -7,7 +7,7 @@ import { TraitHex } from '@/components/game/entities';
 import { GameImage } from '@/components/game/game-image';
 import { useStaticText } from '@/components/providers';
 import { Chip, Segmented } from '@/components/ui';
-import { costColor, currentIndex, plainText, styleFor, traitKindLabel } from '@/lib/static';
+import { costColor, costsOf, currentIndex, plainText, styleFor, traitKindLabel } from '@/lib/static';
 import { ITEM_CATEGORY_LABEL, type ItemCategory } from '@/lib/static/types';
 import type { StatMap } from '@/lib/stats/service';
 import { cn, fmt, placementTone, toneText } from '@/lib/utils';
@@ -86,7 +86,7 @@ export function Collection({
   const champions = useMemo(
     () =>
       bySort(
-        index.data.champions.filter((c) => (cost === null || Math.min(c.cost, 6) === cost) && (!needle || c.name.toLowerCase().includes(needle))),
+        index.data.champions.filter((c) => (cost === null || c.cost === cost) && (!needle || c.name.toLowerCase().includes(needle))),
         stats?.units,
         (a, b) => a.cost - b.cost || a.name.localeCompare(b.name),
       ),
@@ -168,7 +168,7 @@ export function Collection({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1.5">
           {tab === 'champions' &&
-            [1, 2, 3, 4, 5].map((c) => (
+            costsOf(index.data).map((c) => (
               <Chip key={c} active={cost === c} onClick={() => setCost(cost === c ? null : c)}>
                 <span className="size-2 rounded-full" style={{ background: costColor(c) }} />
                 {c}-cost

@@ -322,6 +322,9 @@ export async function loadColumns(prev: Columns | null, setNumber: number, opts:
   return columns;
 }
 
+/** Whether a layout holds this set's boards (its key names the set it was read for). */
+export const columnsAreFor = (c: Columns, setNumber: number) => c.key.includes(`|set${setNumber}|`);
+
 export function emptyColumns(): Columns {
   return new ColumnsBuilder().finish({ key: '', cursor: '', fullAt: 0, since: 0, limit: 0 });
 }

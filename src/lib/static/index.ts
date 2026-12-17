@@ -15,12 +15,36 @@ export interface StaticIndex<D extends StaticLite = StaticLite> {
 const memo = new WeakMap<object, StaticIndex>();
 const compact = (s: string) => s.replace(/[^a-z0-9]/g, '');
 
-/** Exact key or slug first, then a punctuation-insensitive slug ("kha-zix" finds "khazix"). */
-function lookup<T extends { key: string; slug?: string }>(list: T[]) {
+/** A game id: "da_19_ahri", "da_ahri19", "tft19_ahri". */
+const GAME_ID = /^(tft\d*|da)_/;
+/** A game id without its prefix and its set number: the three ids above all give "ahri". */
+const bare = (id: string) => compact(id.replace(GAME_ID, '').replace(/\d+/g, ''));
+
+/**
+ * Exact key or slug first, then a punctuation-insensitive slug ("kha-zix" finds "khazix"). For items only (`counters`),
+ * then the same name with or without a counter: item pages lived at /items/infinity-edge-2 before their slugs were
+ * cleaned up, so "infinity-edge-2" finds "infinity-edge" (old links) and the other way round. Champions and traits
+ * never had such addresses: /units/lux-2 is not a page.
+ *
+ * For champions and traits (`set`), last: a game id that names the same thing another way. The game, Riot's files and
+ * the catalog do not always spell an id alike ("DA_19_Ahri", "DA_Ahri19", "TFT19_Ahri"), and a catalog put together
+ * from the revealed roster has the ids the game is expected to use (lib/static/ddragon.ts). The id's own word and the
+ * name shown both count ("da_19_slayer" finds the trait whose id is "da_mosher19"). An id of another set never
+ * matches, and neither does a name two entries share.
+ */
+function lookup<T extends { key: string; slug?: string }>(list: T[], counters = false, set?: number) {
   const map = new Map<string, T>();
   const loose = new Map<string, T>();
+  const named = new Map<string, T | null>();
   for (const e of list) map.set(e.key, e);
   for (const e of list) {
+    if (set !== undefined && GAME_ID.test(e.key)) {
+      const b = bare(e.key);
+      if (b) named.set(b, named.has(b) ? null : e);
+      // By the name shown as well: an id is not always built on it ("da_mosher19" is Slayer, "da_nunu19" Nunu & Willump).
+      const n = e.slug ? compact(e.slug) : '';
+      if (n && n !== b) named.set(n, named.has(n) ? null : e);
+    }
     if (!e.slug) continue;
     if (!map.has(e.slug)) map.set(e.slug, e);
     const c = compact(e.slug);
@@ -29,7 +53,16 @@ function lookup<T extends { key: string; slug?: string }>(list: T[]) {
   return (q: string | null | undefined) => {
     if (!q) return undefined;
     const lower = q.toLowerCase();
-    return map.get(lower) ?? loose.get(compact(lower));
+    const hit = map.get(lower) ?? loose.get(compact(lower));
+    if (hit) return hit;
+    if (set !== undefined && GAME_ID.test(lower)) {
+      const numbers = lower.match(/\d+/g);
+      const same = !numbers || numbers.some((n) => Number(n) === set) ? named.get(bare(lower)) : undefined;
+      if (same) return same;
+    }
+    if (!counters) return undefined;
+    const counted = /^(.+)-\d+$/.exec(lower);
+    return counted ? map.get(counted[1]) : map.get(`${lower}-2`);
   };
 }
 
@@ -42,7 +75,7 @@ export function indexStatic<D extends StaticLite>(data: D): StaticIndex<D> {
   const hit = memo.get(data);
   if (hit) return hit as unknown as StaticIndex<D>;
   const byTraitName = new Map(data.traits.map((t) => [t.name.toLowerCase(), t]));
-  const items = lookup(data.items);
+  const items = lookup(data.items, true);
   const emblems = new Map<string, D['items'][number]>();
   for (const i of data.items) if (i.category === 'emblem') emblems.set(emblemToken(i.key), i);
   const item = (q: string | null | undefined) => {
@@ -54,8 +87,8 @@ export function indexStatic<D extends StaticLite>(data: D): StaticIndex<D> {
   };
   const index: StaticIndex<D> = {
     data,
-    champion: lookup(data.champions),
-    trait: lookup(data.traits),
+    champion: lookup(data.champions, false, data.set.number),
+    trait: lookup(data.traits, false, data.set.number),
     item,
     itemKey: (id) => item(id)?.key ?? id.toLowerCase(),
     augment: lookup(data.augments),
@@ -99,6 +132,20 @@ export function splashSources(
   const sibling = (name: string) => c?.splash?.replace(/splash_centered_0/i, name);
   const paths = [c?.splash, sibling('splash_uncentered_0'), sibling('splash_tile_0'), ...(portraits ? [c?.tile, c?.icon] : [])];
   return paths.map((p) => cdn(p)).filter((u, i, all): u is string => Boolean(u) && all.indexOf(u) === i);
+}
+
+/**
+ * Whether the game data says where champions stand. Rows come from each champion's range and durability
+ * (lib/static/normalize.ts); a set read from Riot's files has neither, every champion is then on the same row, and no
+ * board is recommended for it.
+ */
+export function knowsPositions(data: StaticLite): boolean {
+  return data.champions.some((c) => c.row !== 1);
+}
+
+/** The champion costs of the set, in order: 1 to 5, and what a set adds to them (Set 19 has 7-costs). */
+export function costsOf(data: StaticLite): number[] {
+  return [...new Set(data.champions.map((c) => c.cost))].sort((a, b) => a - b);
 }
 
 export function costColor(cost: number): string {

@@ -100,7 +100,8 @@ export interface Augment extends AugmentLite {
 }
 
 export interface StaticData extends StaticLite {
-  source: 'cdragon' | 'file' | 'cache';
+  /** Where the copy in use came from. 'ddragon' and 'roster': a set CommunityDragon does not have (lib/static/ddragon.ts). */
+  source: 'cdragon' | 'file' | 'cache' | 'ddragon' | 'roster';
   champions: Champion[];
   traits: Trait[];
   items: Item[];

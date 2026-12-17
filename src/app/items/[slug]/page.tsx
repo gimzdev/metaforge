@@ -9,6 +9,7 @@ import { SummaryTiles } from '@/components/stats/bits';
 import { NoStatsNotice } from '@/components/stats/no-data';
 import { EntityTable, ScopeBar } from '@/components/stats/table';
 import { ButtonLink, DetailHero, Panel } from '@/components/ui';
+import { PATCH_NOTES, noteSet } from '@/content/news';
 import { scopeFrom, type SearchParams } from '@/lib/search-params';
 import { indexStatic } from '@/lib/static';
 import { getStaticData } from '@/lib/static/load';
@@ -43,6 +44,15 @@ export default async function ItemPage({ params, searchParams }: { params: Param
   const playRate = stats.total ? stats.summary.boards / stats.total : 0;
   const explorerHref = `/explorer?tab=units&f=${encodeFilters([{ k: 'item', id: item.key }])}`;
   const minN = Math.max(3, Math.round(stats.summary.boards * 0.01));
+
+  // A set read from Riot's Data Dragon has names and pictures of items, no texts (lib/static/ddragon.ts): the text shown
+  // is the one CommunityDragon last had, from patch 18.6 (November 2026). The page says so, and names the patches of
+  // this set whose notes change the item. An emblem's line is the site's own and always true.
+  const sameName = (a: string, b: string) => a.toLowerCase().replace(/[^a-z0-9]/g, '') === b.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const olderText = data.source === 'ddragon' && item.category !== 'emblem' && item.desc.length > 0;
+  const changedIn = olderText
+    ? PATCH_NOTES.filter((n) => noteSet(n) === data.set.number && n.groups.some((g) => g.type === 'item' && g.changes.some((c) => sameName(c.target, item.name)))).reverse()
+    : [];
 
   const buildsInto =
     item.category === 'component'
@@ -98,8 +108,28 @@ export default async function ItemPage({ params, searchParams }: { params: Param
         <aside className="space-y-6">
           <Panel title="Effect">
             <div className="text-sm text-lichen">
-              <RichText value={item.desc} />
+              {item.desc.length > 0 ? <RichText value={item.desc} /> : <span className="text-fog">Riot’s data files give no text for this item.</span>}
             </div>
+            {item.desc.some((seg) => seg.k === 'v' && seg.s === 'gap') && (
+              <p className="mt-3 text-xs leading-relaxed text-fog">A blank is a number the game data does not include.</p>
+            )}
+            {olderText && (
+              <p className="mt-3 text-xs leading-relaxed text-fog">
+                Text as of patch 18.6: Riot’s files for this set have no item texts.
+                {changedIn.length > 0 && (
+                  <>
+                    {' '}Changed in{' '}
+                    {changedIn.map((n, i) => (
+                      <span key={n.id}>
+                        {i > 0 && ', '}
+                        <Link href={`/news?p=${n.id}`} className="font-medium text-wisp hover:underline">patch {n.label}</Link>
+                      </span>
+                    ))}
+                    .
+                  </>
+                )}
+              </p>
+            )}
             {item.unique && <div className="mt-3 text-xs text-fog">Unique: one per champion.</div>}
             {item.traits.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">

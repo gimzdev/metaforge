@@ -1,4 +1,4 @@
-import { norm, POSITION_SPECS, type PositionSpec, type Role } from '@/config/positioning';
+import { norm, positionSpec, type PositionSpec, type Role } from '@/config/positioning';
 import { COLS, MAX_ITEMS, ROWS, type BuilderBoard, type BuilderUnit } from '@/lib/builder';
 import type { StaticIndex } from '@/lib/static';
 
@@ -45,7 +45,7 @@ function describe(units: BuilderUnit[], index: StaticIndex): P[] {
     const c = index.champion(u.key);
     if (!c) return [];
     const name = norm((c as { baseName?: string }).baseName || c.name);
-    const spec = POSITION_SPECS[name] ?? {};
+    const spec = positionSpec(index.data.set.number, name);
     // Without an entry, the champion's role comes from its range and durability (row: 0 tank … 3 back line).
     const role: Role = spec.role ?? (c.row === 0 ? 'tank' : c.row === 1 ? 'fighter' : c.row === 2 ? 'caster' : 'ranged');
     const items = u.items.slice(0, MAX_ITEMS);

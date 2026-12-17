@@ -57,6 +57,12 @@ export default async function UnitPage({ params, searchParams }: { params: Param
   const explorerHref = `/explorer?f=${encodeFilters([{ k: 'unit', id: c.key }])}`;
   const itemMin = Math.max(3, Math.round(stats.summary.boards * 0.01));
   const s = c.stats;
+  // True while the game data carries no number for any ability of the set (Set 18: lib/static/normalize.ts).
+  const noAbilityNumbers = !index.data.champions.some((ch) => ch.ability.desc.some((seg) => seg.k === 'v' && seg.s !== 'gap'));
+  // A set read from Riot's Data Dragon has no ability texts and no base stats (lib/static/ddragon.ts): those panels
+  // are left out, and a line says so.
+  const noAbility = !c.ability.name && c.ability.desc.length === 0;
+  const noBaseStats = Object.values(s).every((v) => v === null);
 
   return (
     <div className="space-y-8">
@@ -143,18 +149,25 @@ export default async function UnitPage({ params, searchParams }: { params: Param
         </div>
 
         <aside className="space-y-6">
-          <Panel title={c.ability.name || 'Ability'}>
+          {!noAbility && <Panel title={c.ability.name || 'Ability'}>
             <div className="flex gap-3">
               {c.ability.icon && <GameImage src={c.ability.icon} alt={c.ability.name} px={44} className="size-11 shrink-0 rounded-xl" />}
               <div className="text-sm text-lichen">
                 <RichText value={c.ability.desc} />
               </div>
             </div>
+            {c.ability.desc.some((seg) => seg.k === 'v' && seg.s === 'gap') && (
+              <p className="mt-3 text-xs leading-relaxed text-fog">
+                {noAbilityNumbers
+                  ? 'The blanks are numbers. The game’s data files hold no numbers for this set’s abilities yet. They show here by themselves when the files have them.'
+                  : 'A blank is a number the game data does not include.'}
+              </p>
+            )}
             {(s.mana !== null || s.initialMana !== null) && (
               <div className="mt-3 text-xs text-fog">Mana {s.initialMana ?? 0} / {s.mana ?? '?'}</div>
             )}
-          </Panel>
-          <Panel title="Base stats" bodyClassName="p-4 sm:p-5 px-4 py-2 sm:px-5">
+          </Panel>}
+          {!noBaseStats && <Panel title="Base stats" bodyClassName="p-4 sm:p-5 px-4 py-2 sm:px-5">
             <StatLine label="Health" value={s.hp !== null ? fmt.int(s.hp) : null} />
             <StatLine label="Attack damage" value={s.damage !== null ? fmt.int(s.damage) : null} />
             <StatLine label="Attack speed" value={s.attackSpeed !== null ? s.attackSpeed.toFixed(2) : null} />
@@ -162,7 +175,7 @@ export default async function UnitPage({ params, searchParams }: { params: Param
             <StatLine label="Magic resist" value={s.magicResist} />
             <StatLine label="Range" value={s.range !== null ? `${s.range} hex${s.range === 1 ? '' : 'es'}` : null} />
             <StatLine label="Crit chance" value={s.critChance !== null ? fmt.pct(s.critChance, 0) : null} />
-          </Panel>
+          </Panel>}
           <Panel title="Traits" bodyClassName="p-4 sm:p-5 space-y-3">
             {c.traits.map((t) => {
               const trait = index.trait(t);
@@ -181,6 +194,11 @@ export default async function UnitPage({ params, searchParams }: { params: Param
               );
             })}
           </Panel>
+          {(noAbility || noBaseStats) && (
+            <p className="px-1 text-xs leading-relaxed text-fog">
+              Riot’s data files for this set hold no {noAbility && noBaseStats ? 'ability texts or base stats' : noAbility ? 'ability texts' : 'base stats'}.
+            </p>
+          )}
         </aside>
       </div>
 

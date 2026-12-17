@@ -101,9 +101,11 @@ export function slotsUsed(board: BuilderBoard, index: StaticIndex): number {
 }
 
 /** Trait counts: each distinct champion once, emblems add their trait to a holder lacking it, plus the set's special rules
- * (an Avatar's trait, its own or the one it took, counts twice). */
+ * (an Avatar's trait, its own or the one it took, counts twice; K/DA counts star levels). */
 export function computeTraits(board: BuilderBoard, index: StaticIndex): ActiveTrait[] {
   const doubleHolder = traitKey(index, SET_RULES.doubleTraitHolder);
+  const byStars = new Set(SET_RULES.starLevelTraits.map((name) => traitKey(index, name)).filter((k): k is string => Boolean(k)));
+  const stars = (unit: BuilderUnit) => Math.min(4, Math.max(1, unit.star || 1));
   const bonus = SET_RULES.bonusTraitCredit
     .map((b) => ({ holder: traitKey(index, b.holder), trait: traitKey(index, b.trait), total: b.total }))
     .filter((b): b is { holder: string; trait: string; total: 2 } => Boolean(b.holder && b.trait));
@@ -122,7 +124,7 @@ export function computeTraits(board: BuilderBoard, index: StaticIndex): ActiveTr
     const own = new Set(champion.traits);
     const doubled = Boolean(doubleHolder && own.has(doubleHolder));
     for (const t of own) {
-      let amount = doubled && t !== doubleHolder ? 2 : 1;
+      let amount = byStars.has(t) ? stars(unit) : doubled && t !== doubleHolder ? 2 : 1;
       for (const b of bonus) if (own.has(b.holder) && b.trait === t) amount = Math.max(amount, b.total);
       add(t, champion.key, amount);
     }
@@ -133,7 +135,7 @@ export function computeTraits(board: BuilderBoard, index: StaticIndex): ActiveTr
     }
     // Emblems: each distinct emblem trait on this unit adds one, if the unit doesn't already have it.
     const emblemTraits = new Set(unit.items.flatMap((key) => index.item(key)?.traits ?? []));
-    for (const t of emblemTraits) if (!own.has(t)) add(t, champion.key, 1);
+    for (const t of emblemTraits) if (!own.has(t)) add(t, champion.key, byStars.has(t) ? stars(unit) : 1);
   }
 
   const out: ActiveTrait[] = [];

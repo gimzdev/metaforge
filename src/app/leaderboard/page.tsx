@@ -25,7 +25,7 @@ export async function generateMetadata({ searchParams }: { searchParams: SearchP
   return {
     title: all ? 'Ladder: all regions' : `${platformLabel(platform)} ladder`,
     description: all
-      ? 'The top Teamfight Tactics ranked players from every region, by LP.'
+      ? 'The top 100 Teamfight Tactics ranked players of all regions together, by LP.'
       : `The Teamfight Tactics ranked ladder for ${getPlatform(platform)?.name ?? platformLabel(platform)}: the top 100 players by LP.`,
     alternates: { canonical: all ? '/leaderboard' : `/leaderboard?region=${platform}` },
   };
@@ -58,7 +58,7 @@ async function Ladder({ platform }: { platform: string }) {
   if (!data.entries.length) {
     return (
       <div className="rounded-xl border border-dashed border-line-strong p-10 text-center text-sm text-lichen">
-        No apex tier players on {platform === 'all' ? 'any server' : platformLabel(platform)} yet this set.
+        Nobody has reached Master on {platform === 'all' ? 'any server' : platformLabel(platform)} yet this set.
       </div>
     );
   }
@@ -115,6 +115,7 @@ async function Ladder({ platform }: { platform: string }) {
       </div>
       <p className="text-xs text-fog">
         Updated {fmt.ago(data.updatedAt)}.
+        {data.platform !== 'all' && data.entries.length < 100 ? ` ${data.entries.length === 1 ? 'One player has' : `${data.entries.length} players have`} reached Master on this server so far this set.` : ''}
         {unnamed > 0 ? ` ${unnamed} Riot IDs are still being resolved and fill in over the next few loads.` : ''}
       </p>
     </div>

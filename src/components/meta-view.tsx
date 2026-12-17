@@ -8,8 +8,9 @@ import { BoardPreview } from '@/components/game/board-preview';
 import { GameImage } from '@/components/game/game-image';
 import { AvgPlace, CompRowCard, GRADE_TEXT } from '@/components/stats/bits';
 import { ScopeBar } from '@/components/stats/table';
+import { SupportNote } from '@/components/support';
 import { Chip, Segmented } from '@/components/ui';
-import { currentIndex } from '@/lib/static';
+import { currentIndex, knowsPositions } from '@/lib/static';
 import type { ItemCategory } from '@/lib/static/types';
 import type { MetaViewData, TierRow } from '@/lib/stats/service';
 import { gradeRows, itemMinSample, type Highlight } from '@/lib/stats/tiers';
@@ -200,9 +201,11 @@ function Trends({ trends, previous, current }: { trends: Record<string, number>;
   );
 }
 
-export function MetaView({ data }: { data: MetaViewData }) {
+export function MetaView({ data, early = false }: { data: MetaViewData; early?: boolean }) {
   const [showAllComps, setShowAllComps] = useState(false);
-  // Comps whose row shows the recommended board instead of the stats.
+  // Comps whose row shows the recommended board instead of the stats. No board is recommended for a set whose game data
+  // has no ranges (a set read from Riot's files): its rows have no Positioning button.
+  const positions = knowsPositions(currentIndex().data);
   const [boards, setBoards] = useState<Set<string>>(() => new Set());
   const toggleBoard = (id: string) =>
     setBoards((prev) => {
@@ -259,8 +262,8 @@ export function MetaView({ data }: { data: MetaViewData }) {
                     <CompRowCard
                       key={c.id}
                       comp={c}
-                      board={boards.has(c.id) ? <BoardPreview units={c.units} px={40} /> : undefined}
-                      onToggleBoard={() => toggleBoard(c.id)}
+                      board={positions && boards.has(c.id) ? <BoardPreview units={c.units} px={40} /> : undefined}
+                      onToggleBoard={positions ? () => toggleBoard(c.id) : undefined}
                     />
                   ))}
                 </div>
@@ -279,6 +282,11 @@ export function MetaView({ data }: { data: MetaViewData }) {
           </button>
         ) : null}
       </section>
+
+      <SupportNote>
+        These grades come from {fmt.compact(data.meta.total)} {early ? 'boards' : 'high-elo boards'} MetaForge collects around the clock
+        {early ? ', from the best-ranked players of a set that has just started' : ''}. It’s free, with no ads and no paywall.
+      </SupportNote>
 
       <section className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3">

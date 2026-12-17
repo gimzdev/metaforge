@@ -1,9 +1,9 @@
-import { configuredSetNumber, QUEUES } from '@/config/game';
+import { pinnedSetNumber, QUEUES } from '@/config/game';
 import { cachedAsync } from '@/lib/cache';
 import { shared } from '@/lib/shared-cache';
 import { mapLimit, matchToRecords, queueOf } from '@/lib/ingest';
-import { getAccountByPuuid, getAccountByRiotId, getActivePlatform, getLadder, getLeagueEntries, getMatch, getMatchIds, getSummoner, RiotError } from '@/lib/riot/api';
-import type { LadderTier, LeagueEntryDto, MatchDto } from '@/lib/riot/api';
+import { fetchAccountByPuuid, getAccountByPuuid, getAccountByRiotId, getActivePlatform, getLadder, getLeagueEntries, getMatch, getMatchIds, getSummoner, RiotError } from '@/lib/riot/api';
+import type { AccountDto, LadderTier, LeagueEntryDto, MatchDto } from '@/lib/riot/api';
 import { getPlatform, normalizePlatform, PLATFORMS } from '@/lib/riot/regions';
 import { legendsById, type Legend } from '@/lib/legends';
 import { getStore, type PlayerRecord } from '@/lib/store';
@@ -33,10 +33,35 @@ async function unlessNotFound<T>(load: Promise<T>): Promise<T | null> {
   }
 }
 
+/**
+ * The account behind a Riot ID. Riot's lookup by name sometimes has no answer for an account MetaForge knows: a
+ * player who changed Riot ID keeps the old one in the ladder until the directory reads the name again (on December 7,
+ * 2026 the first player of the all-regions ladder led to "Player not found"). Then the player MetaForge stored under
+ * that Riot ID is asked for by account id, which never changes, and the page moves to the name Riot gives now.
+ */
+async function accountOf(gameName: string, tagLine: string, hint: string | null, deadline: number): Promise<AccountDto> {
+  try {
+    return await getAccountByRiotId(gameName, tagLine, { deadline });
+  } catch (error) {
+    if (!(error instanceof RiotError) || error.code !== 'not_found') throw error;
+    const same = (a: string | null | undefined, b: string) => (a ?? '').trim().toLowerCase() === b.trim().toLowerCase();
+    const stored = await getStore()
+      .searchPlayers(gameName, { prefer: hint ?? undefined, limit: 25 })
+      .then((rows) => rows.filter((p) => p.puuid && same(p.gameName, gameName) && same(p.tagLine, tagLine)), () => []);
+    // The same Riot ID on the server asked for first.
+    const known = stored.find((p) => p.platform === hint) ?? stored[0];
+    if (!known) throw error;
+    const routing = getPlatform(known.platform ?? hint ?? '')?.account ?? 'americas';
+    const account = await fetchAccountByPuuid(known.puuid, routing, { deadline }).catch(() => null);
+    if (!account?.puuid) throw error;
+    return { puuid: account.puuid, gameName: account.gameName ?? gameName, tagLine: account.tagLine ?? tagLine };
+  }
+}
+
 export async function lookupPlayer(gameName: string, tagLine: string, regionHint?: string | null): Promise<PlayerProfile> {
   const deadline = Date.now() + LOOKUP_MS;
-  const account = await getAccountByRiotId(gameName, tagLine, { deadline });
   let platform = normalizePlatform(regionHint ?? '') ?? null;
+  const account = await accountOf(gameName, tagLine, platform, deadline);
   try {
     platform = (await getActivePlatform(account.puuid, { deadline })) ?? platform;
   } catch (error) {
@@ -137,7 +162,7 @@ function toMatchView(match: MatchDto, puuid: string, legends: Map<string, Legend
 async function saveNewMatches(matches: MatchDto[]) {
   const store = getStore();
   const known = await store.knownMatchIds(matches.map((m) => m.metadata.match_id));
-  const setNumber = configuredSetNumber();
+  const setNumber = pinnedSetNumber();
   const players: PlayerRecord[] = [];
   let failed: unknown = null;
   await mapLimit(matches.filter((m) => !known.has(m.metadata.match_id)), 4, async (match) => {
@@ -204,32 +229,42 @@ async function getLeaderboardNow(platformInput: string, limit = 100) {
   if (!platform) throw new RiotError('bad_request', 'Unknown region');
   return cachedAsync(`ladder:${platform}:${limit}`, (all ? 10 : 5) * 60_000, async () => {
     const deadline = Date.now() + LOOKUP_MS;
+    // A server's best players: Challenger, then Grandmaster, then Master, until there are `limit` of them. The three
+    // tiers share one LP scale, and early in a set the upper two are nearly empty (five days into Set 19 one player in
+    // the world was Challenger), so a ladder read from Challenger alone has nobody on it.
+    const top = async (server: string) => {
+      const out: LadderRow[] = [];
+      for (const tier of ['challenger', 'grandmaster', 'master'] as LadderTier[]) {
+        const list = await getLadder(server, tier, { deadline });
+        out.push(...ladderRows(server, list, tier).sort((a, b) => b.lp - a.lp));
+        if (out.length >= limit) break;
+      }
+      return out.slice(0, limit);
+    };
     let rows: LadderRow[] = [];
     if (all) {
-      // One Challenger call per server (separate rate limits), merged by LP.
-      const lists = await Promise.allSettled(PLATFORMS.map((p) => getLadder(p.id, 'challenger', { deadline })));
+      // Every server's best (separate rate limits per server), merged by LP: the best of all are among them.
+      const lists = await Promise.allSettled(PLATFORMS.map((p) => top(p.id)));
       const failed = lists.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-      lists.forEach((r, i) => {
-        if (r.status === 'fulfilled') rows.push(...ladderRows(PLATFORMS[i].id, r.value, 'challenger'));
-      });
+      for (const r of lists) if (r.status === 'fulfilled') rows.push(...r.value);
       if (!rows.length && failed) throw failed.reason;
-      rows.sort((a, b) => b.lp - a.lp);
+      rows.sort((a, b) => b.lp - a.lp || b.wins / Math.max(1, b.games) - a.wins / Math.max(1, a.games));
     } else {
-      for (const tier of ['challenger', 'grandmaster', 'master'] as LadderTier[]) {
-        const list = await getLadder(platform, tier, { deadline });
-        rows.push(...ladderRows(platform, list, tier).sort((a, b) => b.lp - a.lp));
-        if (rows.length >= limit) break;
-      }
+      rows = await top(platform);
     }
     rows = rows.slice(0, limit);
 
     const store = getStore();
     const known = await store.getPlayers(rows.map((r) => r.puuid)).catch(() => new Map());
     const missing = rows.filter((r) => !known.get(r.puuid)?.gameName).slice(0, all ? 40 : 30);
+    // The first ten are asked for again each time, whatever name is stored: the directory keeps the Riot ID it read
+    // once, and a player who changed it stood at the top of the ladder under a name that led nowhere.
+    const firstTen = rows.slice(0, 10).filter((r) => known.get(r.puuid)?.gameName);
     const resolved = await Promise.all(
-      missing.map(async (r) => {
+      [...missing, ...firstTen].map(async (r) => {
         try {
-          const acc = await getAccountByPuuid(r.puuid, getPlatform(r.platform)?.account ?? 'americas', { deadline: Date.now() + 12_000 });
+          const read = firstTen.includes(r) ? fetchAccountByPuuid : getAccountByPuuid;
+          const acc = await read(r.puuid, getPlatform(r.platform)?.account ?? 'americas', { deadline: Date.now() + 12_000 });
           return { puuid: r.puuid, gameName: acc.gameName ?? null, tagLine: acc.tagLine ?? null, platform: r.platform };
         } catch {
           return null;
@@ -239,7 +274,8 @@ async function getLeaderboardNow(platformInput: string, limit = 100) {
     const fresh = resolved.filter((r): r is NonNullable<typeof r> => Boolean(r));
     if (fresh.length) await store.upsertPlayers(fresh).catch(() => undefined);
     const names = new Map([...known.entries()].map(([k, v]) => [k, { gameName: v.gameName, tagLine: v.tagLine }]));
-    for (const f of fresh) names.set(f.puuid, { gameName: f.gameName, tagLine: f.tagLine });
+    // An answer without a name never takes a stored name away.
+    for (const f of fresh) if (f.gameName || !names.get(f.puuid)?.gameName) names.set(f.puuid, { gameName: f.gameName, tagLine: f.tagLine });
     await store.upsertPlayers(rows.map((r) => ({ puuid: r.puuid, platform: r.platform, tier: r.tier, lp: r.lp }))).catch(() => undefined);
     const entries: LadderEntry[] = rows.map((r, i) => ({
       rank: i + 1,

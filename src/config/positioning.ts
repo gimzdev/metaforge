@@ -1,4 +1,6 @@
 // What players know about where each Set 18 (Enchanted Wilds) champion stands, and what the game data does not say.
+// It is used for Set 18 only (positionSpec below): a champion keeps its name from set to set, not its job. From Set 19
+// on a champion stands by the row its game data gives it (the roster's, in content/set19.ts).
 // CommunityDragon gives range and durability, which place most units well; the entries below are the exceptions: champions
 // that jump, that must be cornered, that stand alone in front, or that need a bodyguard. Keyed by the champion's base name
 // without punctuation (Kha'Zix → khazix). Edit this file when the meta shifts or the next set ships.
@@ -25,6 +27,12 @@ export interface PositionSpec {
 }
 
 export const norm = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** The set the entries below were written for. */
+export const POSITION_SET = 18;
+const NONE: PositionSpec = {};
+/** What is known about a champion's place in this set: an entry below for Set 18, nothing for another set. */
+export const positionSpec = (setNumber: number, name: string): PositionSpec => (setNumber === POSITION_SET ? POSITION_SPECS[norm(name)] ?? NONE : NONE);
 
 export const POSITION_SPECS: Record<string, PositionSpec> = {
   // ── Back-line carries: corner, behind the wall ──

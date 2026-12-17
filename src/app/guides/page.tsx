@@ -4,9 +4,9 @@ import { Coins, Compass, Gauge, LayoutGrid, Shuffle, Swords } from '@/components
 import { ItemIcon } from '@/components/game/entities';
 import { PageHeader } from '@/components/ui';
 import { Expandable } from '@/components/ui-client';
-import { SET_OVERVIEW } from '@/content/news';
+import { SET19 } from '@/content/set19';
 import { brand } from '@/lib/site';
-import { getStaticData } from '@/lib/static/load';
+import { getStaticData, shownSetNumber } from '@/lib/static/load';
 import type { Item } from '@/lib/static/types';
 import { getMeta } from '@/lib/stats/service';
 import { itemMinSample } from '@/lib/stats/tiers';
@@ -14,11 +14,15 @@ import { cn, fmt, placementTone, toneText } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = {
-  title: 'Guides',
-  description: 'TFT fundamentals, the full item recipe chart for the current set, emblems, and how Enchanted Wilds mechanics work.',
-  alternates: { canonical: '/guides' },
-};
+// The mechanics section is written for one set (content/set19.ts): it shows, and the description names it, only while that set is the one shown.
+export async function generateMetadata(): Promise<Metadata> {
+  const own = (await shownSetNumber()) === SET19.number;
+  return {
+    title: 'Guides',
+    description: `TFT fundamentals, the full item recipe chart for the current set${own ? `, emblem recipes, and how ${SET19.name} works.` : ' and emblems.'}`,
+    alternates: { canonical: '/guides' },
+  };
+}
 
 const FUNDAMENTALS = [
   {
@@ -105,11 +109,17 @@ export default async function GuidesPage() {
   const otherEmblems = emblems.filter((e) => !spatula.includes(e) && !pan.includes(e));
   const partner = (e: Item, base: string) => e.composition.find((c) => !(byKey.get(c)?.name.toLowerCase() ?? '').includes(base)) ?? e.composition[1];
 
+  // The written mechanics are one set's: not shown as another set's.
+  const ownSet = data.set.number === SET19.number;
+  // Riot's files give no recipes. Where the site knows none for a set (no emblem carries one), it does not say which
+  // emblems can be built: the list is then all of them, under no heading that claims they only drop.
+  const recipesKnown = emblems.some((e) => e.composition.length === 2);
+
   return (
     <div className="space-y-12">
       <PageHeader title="Guides" art={brand.learn} />
 
-      <Expandable id="fundamentals" title="Fundamentals" hint={`Economy, leveling, positioning, how ${data.set.name} works and how to read the stats.`}>
+      <Expandable id="fundamentals" title="Fundamentals" hint={`Economy, leveling, positioning${ownSet ? `, how ${data.set.name} works` : ''} and how to read the stats.`}>
         <section className="space-y-4">
           <h2 className={H2}>Fundamentals</h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -123,13 +133,13 @@ export default async function GuidesPage() {
           </div>
         </section>
 
-        <section id="set-mechanics" className="scroll-mt-24 space-y-4">
+        {ownSet && <section id="set-mechanics" className="scroll-mt-24 space-y-4">
           <div>
             <h2 className={H2}>{data.set.name} mechanics</h2>
-            <p className="mt-1 text-sm text-lichen">{SET_OVERVIEW.intro}</p>
+            <p className="mt-1 text-sm text-lichen">{SET19.intro}</p>
           </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            {SET_OVERVIEW.mechanics.map((m) => (
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {SET19.mechanics.map((m) => (
               <div key={m.name} className="surface rounded-xl p-5">
                 <h3 className="text-[15px] font-semibold">{m.name}</h3>
                 <p className="mt-1.5 text-sm leading-relaxed text-lichen">{m.body}</p>
@@ -137,12 +147,12 @@ export default async function GuidesPage() {
             ))}
           </div>
           <p className="text-sm text-lichen">
-            The{' '}
+            Every champion with its traits and its unlock quest is on the{' '}
+            <Link href="/set-19" className="font-medium text-wisp hover:underline">Set {SET19.number} page</Link>. The{' '}
             <Link href="/builder" className="font-medium text-wisp hover:underline">team builder</Link>{' '}
-            follows these rules: the Avatar&apos;s doubled trait, one Avatar per board, and the Elder Dragon&apos;s two
-            slots and Riftbeast bonus.
+            counts K/DA by star levels, as the game does.
           </p>
-        </section>
+        </section>}
 
         <section className="space-y-3">
           <h2 className={H2}>Reading MetaForge stats</h2>
@@ -243,7 +253,7 @@ export default async function GuidesPage() {
             </div>
             {otherEmblems.length > 0 && (
               <div className="surface mx-auto w-full max-w-lg overflow-hidden rounded-xl">
-                <h3 className="eyebrow flex h-14 items-center justify-center border-b hairline text-fog">Not craftable</h3>
+                <h3 className={cn('eyebrow flex h-14 items-center justify-center border-b hairline text-fog', !recipesKnown && 'sr-only')}>{recipesKnown ? 'Not craftable' : 'All emblems'}</h3>
                 <ul className="grid grid-cols-1 gap-x-2 p-2 min-[420px]:grid-cols-2">
                   {otherEmblems.map((e) => (
                     <li key={e.key}>
